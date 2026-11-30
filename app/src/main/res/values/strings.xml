@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Lights Map</string>
+    <string name="tile_label">Tag lights</string>
+    <string name="widget_label">Lights Map tag button</string>
+</resources>

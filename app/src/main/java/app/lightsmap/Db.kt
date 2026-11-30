@@ -114,7 +114,7 @@ class Db private constructor(context: Context) :
     fun tagCount(sessionId: Long?): Int {
         val (where, args) = if (sessionId != null)
             "deleted = 0 AND session_id = ?" to arrayOf(sessionId.toString())
-        else "deleted = 0" to emptyArray()
+        else "deleted = 0" to emptyArray<String>()
         readableDatabase.rawQuery("SELECT COUNT(*) FROM tags WHERE $where", args).use {
             it.moveToFirst(); return it.getInt(0)
         }

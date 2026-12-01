@@ -99,6 +99,7 @@ fun MapScreen(
     hasPermission: Boolean,
     onRequestPermission: () -> Unit,
     onFinished: (Long) -> Unit,
+    onTour: (season: Int?) -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -110,6 +111,7 @@ fun MapScreen(
     var season by rememberSaveable { mutableStateOf<Int?>(currentSeason) }
     var follow by remember { mutableStateOf(true) }
     var selected by remember { mutableStateOf<Tag?>(null) }
+    var moving by remember { mutableStateOf<Tag?>(null) }
     var confirmFinish by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
@@ -167,13 +169,34 @@ fun MapScreen(
 
     Box(Modifier.fillMaxSize().padding(bottom = bottomInset)) {
         if (mapsConfigured) {
-            LightsMap(cam, hasPermission, shownTracks, live, shownTags, onTagClick = { selected = it })
+            LightsMap(
+                cam, hasPermission, shownTracks, live,
+                shownTags.filter { it.id != moving?.id },
+                onTagClick = { if (moving == null) selected = it },
+            )
         } else {
             MapPlaceholder()
         }
 
+        moving?.let { t ->
+            MoveCrosshair(Modifier.padding(top = 60.dp, bottom = 200.dp))
+            MoveBar(
+                onCancel = { moving = null },
+                onSave = {
+                    val target = cam.position.target
+                    moving = null
+                    scope.launch {
+                        withContext(Dispatchers.IO) { Db.get(context).moveTag(t.id, target.latitude, target.longitude) }
+                        AppState.changed()
+                        Sync.schedule(context)
+                    }
+                },
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        }
+
         // ----- top overlay -----
-        Column(Modifier.fillMaxWidth().statusBarsPadding().padding(12.dp)) {
+        if (moving == null) Column(Modifier.fillMaxWidth().statusBarsPadding().padding(12.dp)) {
             if (recording) {
                 RecordingPill()
             } else if (lib != null && lib.seasons.isNotEmpty()) {
@@ -195,7 +218,7 @@ fun MapScreen(
         }
 
         // ----- bottom overlay -----
-        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
+        if (moving == null) Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
             SnackbarHost(snackbar, Modifier.padding(horizontal = 8.dp))
             if (recording) {
                 Row(Modifier.fillMaxWidth().padding(end = 16.dp, bottom = 12.dp), horizontalArrangement = Arrangement.End) {
@@ -218,12 +241,19 @@ fun MapScreen(
                         AppState.ensureSessionId(context)
                         TrackingService.send(context, TrackingService.ACTION_START, "app")
                     },
+                    onTour = if ((lib?.totals(season)?.stars ?: 0) > 0) ({ onTour(season) }) else null,
                 )
             }
         }
     }
 
-    selected?.let { t -> TagSheet(t) { selected = null } }
+    selected?.let { t ->
+        TagSheet(t, onMove = {
+            follow = false
+            moving = t
+            scope.launch { runCatching { cam.animate(CameraUpdateFactory.newLatLngZoom(LatLng(t.lat, t.lng), 19f), 600) } }
+        }) { selected = null }
+    }
 
     if (confirmFinish) {
         AlertDialog(
@@ -318,6 +348,7 @@ private fun IdlePanel(
     hasPermission: Boolean,
     onRequestPermission: () -> Unit,
     onStart: () -> Unit,
+    onTour: (() -> Unit)?,
 ) {
     Column(
         Modifier.fillMaxWidth().padding(12.dp)
@@ -347,6 +378,14 @@ private fun IdlePanel(
                 modifier = Modifier.fillMaxWidth().height(56.dp),
                 shape = RoundedCornerShape(16.dp),
             ) { Text("Allow location to start", fontSize = 16.sp, fontWeight = FontWeight.Bold) }
+        }
+        if (onTour != null) {
+            Spacer(Modifier.height(8.dp))
+            androidx.compose.material3.OutlinedButton(
+                onClick = onTour,
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+                shape = RoundedCornerShape(16.dp),
+            ) { Text("⭐  Plan a must-see tour", color = Gold, fontWeight = FontWeight.SemiBold) }
         }
     }
 }
@@ -421,7 +460,7 @@ private fun RoundIconButton(icon: androidx.compose.ui.graphics.vector.ImageVecto
 }
 
 @SuppressLint("MissingPermission")
-private suspend fun lastKnown(context: Context, hasPermission: Boolean): LatLng? {
+internal suspend fun lastKnown(context: Context, hasPermission: Boolean): LatLng? {
     if (!hasPermission) return null
     return runCatching {
         LocationServices.getFusedLocationProviderClient(context).lastLocation.await()

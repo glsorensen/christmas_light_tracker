@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -72,6 +74,7 @@ val mapsConfigured: Boolean get() = BuildConfig.MAPS_API_KEY.isNotBlank()
 class TagIcons(density: Float) {
     val dot: BitmapDescriptor = dotIcon(density, TagRed.toArgb(), 8f, star = false)
     val star: BitmapDescriptor = dotIcon(density, Gold.toArgb(), 12f, star = true)
+    val off: BitmapDescriptor = dotIcon(density, 0xFF6B7280.toInt(), 8f, star = false)
 
     private fun dotIcon(density: Float, color: Int, radiusDp: Float, star: Boolean): BitmapDescriptor {
         val r = radiusDp * density
@@ -97,6 +100,58 @@ class TagIcons(density: Float) {
             c.drawText("★", cx, cx - (p.descent() + p.ascent()) / 2, p)
         }
         return BitmapDescriptorFactory.fromBitmap(bmp)
+    }
+}
+
+/** Gold numbered stop marker for the tour preview. */
+fun numberIcon(density: Float, n: Int, color: Int = Gold.toArgb()): BitmapDescriptor {
+    val r = 13f * density
+    val size = (r * 2 + 4 * density).toInt()
+    val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val c = Canvas(bmp)
+    val cx = size / 2f
+    val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    p.color = color
+    c.drawCircle(cx, cx, r, p)
+    p.style = Paint.Style.STROKE; p.strokeWidth = 2f * density; p.color = android.graphics.Color.WHITE
+    c.drawCircle(cx, cx, r, p)
+    p.style = Paint.Style.FILL; p.color = 0xFF2A1C00.toInt()
+    p.textSize = r * (if (n >= 10) 0.95f else 1.15f); p.textAlign = Paint.Align.CENTER
+    p.isFakeBoldText = true
+    c.drawText("$n", cx, cx - (p.descent() + p.ascent()) / 2, p)
+    return BitmapDescriptorFactory.fromBitmap(bmp)
+}
+
+/**
+ * Crosshair "move pin" mode: the pin stays fixed in the middle of the map while you pan
+ * the map under it. Place it inside the same box as the map (with the map's content padding).
+ */
+@Composable
+fun MoveCrosshair(modifier: Modifier = Modifier) {
+    Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Icon(
+            Icons.Filled.Place, null, tint = Orange,
+            modifier = Modifier.size(48.dp).offset(y = (-22).dp),
+        )
+        Box(Modifier.size(6.dp).background(Color.White, CircleShape))
+    }
+}
+
+@Composable
+fun MoveBar(onCancel: () -> Unit, onSave: () -> Unit, modifier: Modifier = Modifier) {
+    Column(
+        modifier.fillMaxWidth().padding(12.dp).background(CardBg, RoundedCornerShape(20.dp)).padding(16.dp),
+    ) {
+        Text("Move pin", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+        Text("Pan and zoom the map until the pin sits on the house.", color = Muted, fontSize = 14.sp)
+        Spacer(Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedButton(onClick = onCancel, modifier = Modifier.weight(1f)) { Text("Cancel") }
+            androidx.compose.material3.Button(
+                onClick = onSave, modifier = Modifier.weight(1f),
+                colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Orange),
+            ) { Text("Save") }
+        }
     }
 }
 
@@ -159,7 +214,7 @@ private val sheetTime = SimpleDateFormat("EEE MMM d · h:mm a", Locale.US)
 /** Bottom sheet for one tagged house: star it, delete it, look at it, drive back to it. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TagSheet(tag: Tag, onDismiss: () -> Unit) {
+fun TagSheet(tag: Tag, onMove: (() -> Unit)? = null, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -207,6 +262,9 @@ fun TagSheet(tag: Tag, onDismiss: () -> Unit) {
                     Icon(Icons.Filled.Star, null, tint = Gold, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.size(6.dp))
                     Text(if (tag.starred) "Unmark must-see" else "Mark must-see")
+                }
+                if (onMove != null) {
+                    TextButton(onClick = { onDismiss(); onMove() }) { Text("Move pin") }
                 }
                 TextButton(onClick = { update { it.deleteTag(tag.id) } }) {
                     Icon(Icons.Filled.Delete, null, tint = TagRed, modifier = Modifier.size(18.dp))

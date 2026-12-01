@@ -1,5 +1,6 @@
 package app.lightsmap.ui
 
+import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -45,6 +46,7 @@ import app.lightsmap.Cloud
 import app.lightsmap.Db
 import app.lightsmap.Exporter
 import app.lightsmap.Geo
+import app.lightsmap.Share
 import app.lightsmap.Sync
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -68,6 +70,9 @@ fun YouScreen(bottomInset: Dp) {
         }
 
         CloudCard()
+
+        val user by Auth.user.collectAsState()
+        if (Share.available && user != null) ShareCard()
 
         if (lib != null && lib.seasons.isNotEmpty()) {
             Card("Seasons") {
@@ -126,6 +131,63 @@ private fun CloudCard() {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button(onClick = { Sync.schedule(context, now = true) }, enabled = !status.running) { Text("Sync now") }
                     TextButton(onClick = { Auth.signOut(context) }) { Text("Sign out", color = Muted) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ShareCard() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var token by remember { mutableStateOf<String?>(null) }
+    var loading by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    fun io(block: () -> String?) {
+        loading = true; error = null
+        scope.launch {
+            try {
+                token = withContext(Dispatchers.IO) { block() }
+            } catch (e: Exception) {
+                error = Cloud.message(e)
+            }
+            loading = false
+        }
+    }
+    LaunchedEffect(Unit) { io { Share.current(context) } }
+
+    Card("Share your map") {
+        Text(
+            "A secret link to a web map of the houses you've tagged, with ⭐ must-sees highlighted. " +
+                "Your routes and times stay private. Anyone with the link can view it; no app needed.",
+            color = Muted, fontSize = 14.sp,
+        )
+        Spacer(Modifier.height(12.dp))
+        error?.let { Text(it, color = TagRed, fontSize = 14.sp); Spacer(Modifier.height(8.dp)) }
+        val t = token
+        when {
+            loading -> Text("…", color = Muted)
+            t == null -> Button(
+                onClick = { io { Share.create(context) } },
+                colors = ButtonDefaults.buttonColors(containerColor = Orange),
+            ) { Text("Create share link") }
+            else -> {
+                Text(Share.link(t), fontSize = 13.sp, color = Gold)
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Button(
+                        onClick = {
+                            val send = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, "Christmas lights worth seeing 🎄 ${Share.link(t)}")
+                            }
+                            context.startActivity(Intent.createChooser(send, "Share map"))
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = Orange),
+                    ) { Text("Share link") }
+                    TextButton(onClick = { io { Share.revoke(context); null } }) { Text("Stop sharing", color = Muted) }
                 }
             }
         }

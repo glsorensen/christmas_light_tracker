@@ -22,6 +22,7 @@ import com.google.android.gms.location.LocationRequest
 import com.google.android.gms.location.LocationResult
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
+import com.google.android.gms.maps.model.LatLng
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -48,6 +49,9 @@ class TrackingService : Service() {
             for (loc in result.locations) {
                 val fix = loc.toFix()
                 AppState.lastFix = fix
+                // Skip poor fixes so the drawn route stays clean.
+                if ((fix.accuracy ?: 0f) > 40f) continue
+                AppState.liveTrack.value = AppState.liveTrack.value + LatLng(fix.lat, fix.lng)
                 scope.launch { Db.get(this@TrackingService).addCrumb(sessionId, fix) }
             }
         }
@@ -107,8 +111,11 @@ class TrackingService : Service() {
     private fun stopSession() {
         AppState.sessionId.value?.let { Db.get(this).endSession(it, System.currentTimeMillis()) }
         AppState.sessionId.value = null
+        AppState.sessionStart.value = null
+        AppState.liveTrack.value = emptyList()
         AppState.lastFix = null
         AppState.changed()
+        Sync.schedule(this)
         if (tracking) fused.removeLocationUpdates(callback)
         tracking = false
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)

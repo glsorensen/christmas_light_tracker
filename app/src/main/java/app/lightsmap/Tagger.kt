@@ -8,6 +8,7 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import com.google.android.gms.location.LocationServices
+import com.google.android.gms.maps.model.LatLng
 import com.google.android.gms.location.Priority
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -18,6 +19,12 @@ import kotlinx.coroutines.withTimeoutOrNull
 object AppState {
     /** Non-null while a drive session is running. */
     val sessionId = MutableStateFlow<Long?>(null)
+
+    /** Start time of the running session (for the live timer). */
+    val sessionStart = MutableStateFlow<Long?>(null)
+
+    /** The running session's route so far, drawn live on the map. */
+    val liveTrack = MutableStateFlow<List<LatLng>>(emptyList())
 
     /** Latest fix from the tracking service, used for instant tags. */
     @Volatile var lastFix: Fix? = null
@@ -30,9 +37,14 @@ object AppState {
     /** Opens a session row if none is running; returns its id. */
     @Synchronized
     fun ensureSessionId(context: Context): Long =
-        sessionId.value ?: Db.get(context).startSession(System.currentTimeMillis()).also {
-            sessionId.value = it
+        sessionId.value ?: run {
+            val now = System.currentTimeMillis()
+            val id = Db.get(context).startSession(now)
+            sessionStart.value = now
+            liveTrack.value = emptyList()
+            sessionId.value = id
             changed()
+            id
         }
 
     /** Most recent tag, for Undo. */
@@ -76,6 +88,7 @@ object Tagger {
         val id = Db.get(context).addTag(AppState.sessionId.value, fix.copy(ts = now), starred, source)
         AppState.lastTagId = id
         AppState.changed()
+        Sync.schedule(context)
         buzz(context, if (starred) longArrayOf(0, 60, 80, 60) else longArrayOf(0, 60))
         return TagResult.Saved(id, starred, fix.accuracy)
     }
@@ -85,6 +98,7 @@ object Tagger {
         Db.get(context).deleteTag(id)
         AppState.lastTagId = null
         AppState.changed()
+        Sync.schedule(context)
         buzz(context, longArrayOf(0, 30))
         return true
     }

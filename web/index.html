@@ -15,6 +15,9 @@
     font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
   #map { position:fixed; inset:0; background:#16181d; }
   .leaflet-container { background:#16181d; }
+  .dark-tiles { filter: invert(1) hue-rotate(180deg) brightness(.82) contrast(.92) saturate(.5); }
+  .leaflet-control-attribution { background:rgba(14,15,18,.7) !important; color:#777; }
+  .leaflet-control-attribution a { color:#aaa; }
   .top { position:fixed; top:0; left:0; right:0; z-index:1000; padding: max(12px, env(safe-area-inset-top)) 12px 0;
     display:flex; gap:8px; flex-wrap:wrap; pointer-events:none; }
   .top > * { pointer-events:auto; }
@@ -67,9 +70,10 @@ const STOPS_PER_LEG = 10;
 const $ = (id) => document.getElementById(id);
 const token = new URLSearchParams(location.search).get("s");
 const map = L.map("map", { zoomControl: false, attributionControl: true }).setView([39.5, -98.35], 4);
-L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", {
-  maxZoom: 20, subdomains: "abcd",
-  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/">CARTO</a>',
+// OpenStreetMap tiles (no key needed), darkened with a CSS filter to match the app.
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+  maxZoom: 19, className: "dark-tiles",
+  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
 }).addTo(map);
 const layer = L.layerGroup().addTo(map);
 
@@ -125,7 +129,7 @@ function render(fit) {
   $("nLights").textContent = all.filter(t => season == null || t.season === season).length;
   $("nStars").textContent = nStars;
   $("tourBtn").classList.toggle("hidden", nStars === 0);
-  if (fit && pts.length) map.fitBounds(L.latLngBounds(pts.map(t => [t.lat, t.lng])), { padding: [40, 40], paddingBottomRight: [40, 220], maxZoom: 17 });
+  if (fit && pts.length) map.fitBounds(L.latLngBounds(pts.map(t => [t.lat, t.lng])), { paddingTopLeft: [40, 80], paddingBottomRight: [40, 240], maxZoom: 17 });
 }
 
 // ---- tour: nearest neighbour + 2-opt, then Google Maps links in legs of 10 ----

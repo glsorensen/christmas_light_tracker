@@ -31,6 +31,7 @@ jobs:
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          MAPS_WEB_KEY: ${{ secrets.MAPS_WEB_KEY }}
         run: |
           mkdir -p _site
           cp -r web/. _site/
@@ -40,6 +41,8 @@ jobs:
           s = open(p).read()
           s = s.replace("__SUPABASE_URL__", os.environ["SUPABASE_URL"].strip().rstrip("/"))
           s = s.replace("__SUPABASE_KEY__", os.environ["SUPABASE_ANON_KEY"].strip())
+          # Optional: without it the page uses the free OpenStreetMap fallback.
+          s = s.replace("__MAPS_WEB_KEY__", os.environ.get("MAPS_WEB_KEY", "").strip())
           open(p, "w").write(s)
           EOF
 

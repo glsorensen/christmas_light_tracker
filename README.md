@@ -40,8 +40,9 @@ If a secret is missing, the app still builds. It just shows a "not set up" notic
 2. Open **SQL Editor**, paste in [`supabase/schema.sql`](supabase/schema.sql) and click **Run**.
 3. Optional: under **Authentication → Sign In / Providers → Email**, turn off **Confirm email** so you can sign in right away.
 4. Save the project URL and anon key as secrets.
-5. Turn on the share page: **Settings → Pages → Build and deployment → Source: GitHub Actions**, then run **Actions → Share page → Run workflow** once.
-6. Re-run the latest **Build APK** workflow (Actions tab → Build APK → Run workflow), install the new APK, then sign in on the **You** tab.
+5. Optional, for Google Maps on the share page: in Google Cloud, enable **Maps JavaScript API** and create a second API key restricted to **Websites** → `https://glsorensen.github.io/*` and to **Maps JavaScript API**. Save it as the `MAPS_WEB_KEY` secret. Without it, the page uses a dark OpenStreetMap instead.
+6. Turn on the share page: **Settings → Pages → Build and deployment → Source: GitHub Actions**, then run **Actions → Share page → Run workflow** once.
+7. Re-run the latest **Build APK** workflow (Actions tab → Build APK → Run workflow), install the new APK, then sign in on the **You** tab.
 
 ## Install on your phone
 

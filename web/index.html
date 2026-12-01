@@ -6,18 +6,12 @@
 <meta name="theme-color" content="#0e0f12">
 <title>Christmas lights map</title>
 <meta name="robots" content="noindex">
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <style>
   :root { --orange:#fc4c02; --red:#ff3b3b; --gold:#ffc233; --bg:#0e0f12; --card:#1a1c21; --card2:#23262d; --muted:#9aa0a6; }
   * { box-sizing: border-box; }
   html, body { margin:0; height:100%; background:var(--bg); color:#fff;
     font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
   #map { position:fixed; inset:0; background:#16181d; }
-  .leaflet-container { background:#16181d; }
-  .dark-tiles { filter: invert(1) hue-rotate(180deg) brightness(.82) contrast(.92) saturate(.5); }
-  .leaflet-control-attribution { background:rgba(14,15,18,.7) !important; color:#777; }
-  .leaflet-control-attribution a { color:#aaa; }
   .top { position:fixed; top:0; left:0; right:0; z-index:1000; padding: max(12px, env(safe-area-inset-top)) 12px 0;
     display:flex; gap:8px; flex-wrap:wrap; pointer-events:none; }
   .top > * { pointer-events:auto; }
@@ -35,14 +29,27 @@
     color:#fff; font-size:17px; font-weight:800; text-align:center; text-decoration:none; cursor:pointer; }
   .btn.ghost { background:transparent; border:1px solid #3a3f48; font-size:15px; font-weight:600; margin-top:8px; padding:12px; }
   .note { color:var(--muted); font-size:13px; margin-top:8px; }
-  .leaflet-popup-content-wrapper, .leaflet-popup-tip { background:var(--card); color:#fff; }
-  .leaflet-popup-content { margin:14px 16px; font-size:15px; }
+  .pop { color:#fff; font-size:15px; }
   .pop b { font-size:17px; }
   .pop a { display:inline-block; margin:10px 8px 0 0; padding:8px 12px; border-radius:10px; background:var(--card2);
     color:#fff; text-decoration:none; font-weight:600; font-size:14px; }
   .center { position:fixed; inset:0; display:flex; align-items:center; justify-content:center; text-align:center; padding:32px;
     z-index:2000; background:var(--bg); }
   .hidden { display:none !important; }
+
+  /* Google Maps info window, dark */
+  .gm-style .gm-style-iw-c { background:var(--card) !important; padding:14px 16px !important; border-radius:14px !important; }
+  .gm-style .gm-style-iw-d { overflow:auto !important; }
+  .gm-style .gm-style-iw-tc::after { background:var(--card) !important; }
+  .gm-style .gm-ui-hover-effect span { background-color:#aaa !important; }
+
+  /* Fallback map (OpenStreetMap via Leaflet), darkened */
+  .leaflet-container { background:#16181d; }
+  .dark-tiles { filter: invert(1) hue-rotate(180deg) brightness(.82) contrast(.92) saturate(.5); }
+  .leaflet-popup-content-wrapper, .leaflet-popup-tip { background:var(--card); color:#fff; }
+  .leaflet-popup-content { margin:14px 16px; }
+  .leaflet-control-attribution { background:rgba(14,15,18,.7) !important; color:#777; }
+  .leaflet-control-attribution a { color:#aaa; }
 </style>
 </head>
 <body>
@@ -65,20 +72,121 @@
 <script>
 const SUPABASE_URL = "__SUPABASE_URL__";
 const SUPABASE_KEY = "__SUPABASE_KEY__";
+const MAPS_KEY = "__MAPS_WEB_KEY__";
 const STOPS_PER_LEG = 10;
+const PAD = { top: 90, right: 40, bottom: 250, left: 40 };
+
+// Same night style as the app.
+const NIGHT = [
+  {elementType:"geometry",stylers:[{color:"#16181d"}]},
+  {elementType:"labels.icon",stylers:[{visibility:"off"}]},
+  {elementType:"labels.text.fill",stylers:[{color:"#7d8590"}]},
+  {elementType:"labels.text.stroke",stylers:[{color:"#16181d"}]},
+  {featureType:"administrative",elementType:"geometry",stylers:[{color:"#2b2f37"}]},
+  {featureType:"administrative.land_parcel",stylers:[{visibility:"off"}]},
+  {featureType:"poi",stylers:[{visibility:"off"}]},
+  {featureType:"poi.park",elementType:"geometry",stylers:[{visibility:"on"},{color:"#172119"}]},
+  {featureType:"road",elementType:"geometry",stylers:[{color:"#2a2e36"}]},
+  {featureType:"road",elementType:"geometry.stroke",stylers:[{color:"#1c1f25"}]},
+  {featureType:"road.arterial",elementType:"geometry",stylers:[{color:"#323741"}]},
+  {featureType:"road.highway",elementType:"geometry",stylers:[{color:"#3b414c"}]},
+  {featureType:"road.local",elementType:"labels.text.fill",stylers:[{color:"#5f6670"}]},
+  {featureType:"transit",stylers:[{visibility:"off"}]},
+  {featureType:"water",elementType:"geometry",stylers:[{color:"#0d1620"}]},
+  {featureType:"water",elementType:"labels.text.fill",stylers:[{color:"#3d4a57"}]},
+];
 
 const $ = (id) => document.getElementById(id);
 const token = new URLSearchParams(location.search).get("s");
-const map = L.map("map", { zoomControl: false, attributionControl: true }).setView([39.5, -98.35], 4);
-// OpenStreetMap tiles (no key needed), darkened with a CSS filter to match the app.
-L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-  maxZoom: 19, className: "dark-tiles",
-  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
-}).addTo(map);
-const layer = L.layerGroup().addTo(map);
+let R = null;                       // active map renderer (Google or Leaflet)
+let all = [], season = null, starsOnly = false, tour = null;
 
-let all = [], season = null, starsOnly = false;
+function loadScript(src) {
+  return new Promise((ok, fail) => { const s = document.createElement("script"); s.src = src; s.async = true;
+    s.onload = ok; s.onerror = fail; document.head.appendChild(s); });
+}
+function loadCss(href) { const l = document.createElement("link"); l.rel = "stylesheet"; l.href = href; document.head.appendChild(l); }
 
+// ---------- Google Maps renderer ----------
+function googleRenderer() {
+  const map = new google.maps.Map($("map"), {
+    center: { lat: 39.5, lng: -98.35 }, zoom: 4, styles: NIGHT, backgroundColor: "#16181d",
+    disableDefaultUI: true, clickableIcons: false, gestureHandling: "greedy",
+  });
+  const info = new google.maps.InfoWindow();
+  let items = [];
+  const svg = (s, w) => ({ url: "data:image/svg+xml;charset=UTF-8," + encodeURIComponent(s),
+    anchor: new google.maps.Point(w / 2, w / 2), scaledSize: new google.maps.Size(w, w) });
+  const dotIcon = (fill, r, glow) => svg(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${glow * 2}" height="${glow * 2}">` +
+    `<circle cx="${glow}" cy="${glow}" r="${glow}" fill="${fill}" fill-opacity=".25"/>` +
+    `<circle cx="${glow}" cy="${glow}" r="${r}" fill="${fill}" stroke="#fff" stroke-width="2"/></svg>`, glow * 2);
+  const icons = { star: dotIcon("#ffc233", 9, 17), dot: dotIcon("#ff3b3b", 6, 12) };
+  return {
+    clear() { items.forEach(i => i.setMap(null)); items = []; info.close(); },
+    dot(t, html) {
+      const m = new google.maps.Marker({ position: { lat: t.lat, lng: t.lng }, map,
+        icon: t.starred ? icons.star : icons.dot, zIndex: t.starred ? 3 : 2 });
+      m.addListener("click", () => { info.setContent(html); info.open({ anchor: m, map }); });
+      items.push(m);
+    },
+    number(p, n) {
+      items.push(new google.maps.Marker({ position: { lat: p[0], lng: p[1] }, map, zIndex: 5,
+        icon: svg(`<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28"><circle cx="14" cy="14" r="12" fill="#ffc233" stroke="#fff" stroke-width="2"/>` +
+          `<text x="14" y="18.5" text-anchor="middle" font-family="Arial" font-weight="700" font-size="13" fill="#2a1c00">${n}</text></svg>`, 28) }));
+    },
+    line(pts) {
+      items.push(new google.maps.Polyline({ map, path: pts.map(p => ({ lat: p[0], lng: p[1] })), strokeOpacity: 0,
+        icons: [{ icon: { path: "M 0,-1 0,1", strokeOpacity: .85, strokeColor: "#ffc233", scale: 3 }, offset: "0", repeat: "14px" }] }));
+    },
+    fit(pts) {
+      const b = new google.maps.LatLngBounds();
+      pts.forEach(p => b.extend({ lat: p[0], lng: p[1] }));
+      map.fitBounds(b, PAD);
+      google.maps.event.addListenerOnce(map, "idle", () => { if (map.getZoom() > 17) map.setZoom(17); });
+    },
+  };
+}
+
+// ---------- Fallback renderer: OpenStreetMap via Leaflet (no key) ----------
+async function leafletRenderer() {
+  loadCss("https://unpkg.com/leaflet@1.9.4/dist/leaflet.css");
+  await loadScript("https://unpkg.com/leaflet@1.9.4/dist/leaflet.js");
+  $("map").replaceWith(Object.assign(document.createElement("div"), { id: "map" }));
+  const map = L.map("map", { zoomControl: false }).setView([39.5, -98.35], 4);
+  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, className: "dark-tiles",
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' }).addTo(map);
+  const layer = L.layerGroup().addTo(map);
+  return {
+    clear() { layer.clearLayers(); },
+    dot(t, html) {
+      const c = t.starred ? "#ffc233" : "#ff3b3b";
+      layer.addLayer(L.circleMarker([t.lat, t.lng], { radius: t.starred ? 16 : 11, stroke: false, fillColor: c, fillOpacity: .22, interactive: false }));
+      layer.addLayer(L.circleMarker([t.lat, t.lng], { radius: t.starred ? 9 : 6, color: "#fff", weight: 2, fillColor: c, fillOpacity: 1 }).bindPopup(html));
+    },
+    number(p, n) {
+      layer.addLayer(L.marker(p, { icon: L.divIcon({ className: "", iconSize: [26, 26],
+        html: `<div style="width:26px;height:26px;border-radius:50%;background:#ffc233;border:2px solid #fff;color:#2a1c00;font-weight:800;font-size:13px;display:flex;align-items:center;justify-content:center">${n}</div>` }) }));
+    },
+    line(pts) { layer.addLayer(L.polyline(pts, { color: "#ffc233", weight: 3, dashArray: "8 8", opacity: .85 })); },
+    fit(pts) { map.fitBounds(L.latLngBounds(pts), { paddingTopLeft: [PAD.left, PAD.top], paddingBottomRight: [PAD.right, PAD.bottom], maxZoom: 17 }); },
+  };
+}
+
+async function initMap() {
+  const haveKey = MAPS_KEY && !MAPS_KEY.startsWith("__");
+  if (haveKey) {
+    try {
+      // If Google rejects the key (wrong restriction etc.), fall back to the free map.
+      window.gm_authFailure = async () => { R = await leafletRenderer(); render(true); };
+      await loadScript(`https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(MAPS_KEY)}&v=weekly`);
+      return googleRenderer();
+    } catch (e) { /* fall through to the free map */ }
+  }
+  return leafletRenderer();
+}
+
+// ---------- data ----------
 function fail(text) { $("msg").textContent = text; $("msg").classList.remove("hidden"); }
 
 async function load() {
@@ -93,6 +201,7 @@ async function load() {
     all = await r.json();
   } catch (e) { return fail("Couldn't load the map. Check your connection and try again."); }
   if (!all.length) return fail("Nothing to show. This link may have been turned off.");
+  try { R = await initMap(); } catch (e) { return fail("Couldn't load the map."); }
   $("msg").classList.add("hidden");
   $("panel").classList.remove("hidden");
   const seasons = [...new Set(all.map(t => t.season))].sort((a, b) => b - a);
@@ -105,34 +214,35 @@ function renderChips(seasons) {
   const box = $("chips"); box.innerHTML = "";
   const add = (label, on, fn) => { const b = document.createElement("button"); b.className = "chip" + (on ? " on" : "");
     b.textContent = label; b.onclick = fn; box.appendChild(b); };
-  if (seasons.length > 1) seasons.forEach(s => add(String(s), season === s, () => { season = s; renderChips(seasons); render(true); }));
+  if (seasons.length > 1) seasons.forEach(s => add(String(s), season === s, () => { season = s; tour = null; renderChips(seasons); render(true); }));
   add("⭐ only", starsOnly, () => { starsOnly = !starsOnly; renderChips(seasons); render(false); });
 }
 
-function shown() { return all.filter(t => (season == null || t.season === season) && (!starsOnly || t.starred)); }
+const inSeason = (t) => season == null || t.season === season;
+function shown() { return all.filter(t => inSeason(t) && (!starsOnly || t.starred)); }
 
-function render(fit) {
-  layer.clearLayers(); $("legs").innerHTML = "";
-  const pts = shown();
-  pts.forEach(t => {
-    const glow = L.circleMarker([t.lat, t.lng], { radius: t.starred ? 16 : 11, stroke: false,
-      fillColor: t.starred ? "#ffc233" : "#ff3b3b", fillOpacity: .22, interactive: false });
-    const dot = L.circleMarker([t.lat, t.lng], { radius: t.starred ? 9 : 6, color: "#fff", weight: 2,
-      fillColor: t.starred ? "#ffc233" : "#ff3b3b", fillOpacity: 1 });
-    const ll = `${t.lat},${t.lng}`;
-    dot.bindPopup(`<div class="pop"><b>${t.starred ? "⭐ Must-see" : "Lights"}</b><br>
-      <a target="_blank" rel="noopener" href="https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${ll}">Street View</a>
-      <a target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${ll}&travelmode=driving">Directions</a></div>`);
-    layer.addLayer(glow); layer.addLayer(dot);
-  });
-  const nStars = all.filter(t => (season == null || t.season === season) && t.starred).length;
-  $("nLights").textContent = all.filter(t => season == null || t.season === season).length;
-  $("nStars").textContent = nStars;
-  $("tourBtn").classList.toggle("hidden", nStars === 0);
-  if (fit && pts.length) map.fitBounds(L.latLngBounds(pts.map(t => [t.lat, t.lng])), { paddingTopLeft: [40, 80], paddingBottomRight: [40, 240], maxZoom: 17 });
+function popup(t) {
+  const ll = `${t.lat},${t.lng}`;
+  return `<div class="pop"><b>${t.starred ? "⭐ Must-see" : "Lights"}</b><br>
+    <a target="_blank" rel="noopener" href="https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${ll}">Street View</a>
+    <a target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${ll}&travelmode=driving">Directions</a></div>`;
 }
 
-// ---- tour: nearest neighbour + 2-opt, then Google Maps links in legs of 10 ----
+function render(fit) {
+  if (!R) return;
+  R.clear();
+  const pts = shown();
+  pts.forEach(t => R.dot(t, popup(t)));
+  if (tour) { R.line(tour.line); tour.ordered.forEach((p, i) => R.number(p, i + 1)); }
+  const nStars = all.filter(t => inSeason(t) && t.starred).length;
+  $("nLights").textContent = all.filter(inSeason).length;
+  $("nStars").textContent = nStars;
+  $("tourBtn").classList.toggle("hidden", nStars === 0 || !!tour);
+  if (!tour) $("legs").innerHTML = "";
+  if (fit && pts.length) R.fit(pts.map(t => [t.lat, t.lng]));
+}
+
+// ---------- tour: nearest neighbour + 2-opt, then Google Maps links in legs of 10 ----------
 function dist(a, b) {
   const R = 6371000, toR = Math.PI / 180;
   const dLat = (b[0] - a[0]) * toR, dLng = (b[1] - a[1]) * toR;
@@ -167,21 +277,18 @@ function links(ordered) {
   });
 }
 function showTour(origin) {
-  const stars = all.filter(t => (season == null || t.season === season) && t.starred).map(t => [t.lat, t.lng]);
+  const stars = all.filter(t => inSeason(t) && t.starred).map(t => [t.lat, t.lng]);
   const ordered = plan(origin, stars);
   const urls = links(ordered);
-  const line = (origin ? [origin] : []).concat(ordered);
-  L.polyline(line, { color: "#ffc233", weight: 3, dashArray: "8 8", opacity: .85 }).addTo(layer);
-  ordered.forEach((p, i) => L.marker(p, { icon: L.divIcon({ className: "", iconSize: [26, 26],
-    html: `<div style="width:26px;height:26px;border-radius:50%;background:#ffc233;border:2px solid #fff;color:#2a1c00;font-weight:800;font-size:13px;display:flex;align-items:center;justify-content:center">${i + 1}</div>` }) }).addTo(layer));
-  const box = $("legs"); box.innerHTML = "";
+  tour = { ordered, line: (origin ? [origin] : []).concat(ordered) };
+  render(false);
+  const box = $("legs");
   if (urls.length === 1) {
     box.innerHTML = `<a class="btn" target="_blank" rel="noopener" href="${urls[0]}">Start in Google Maps (${ordered.length} stops)</a>`;
   } else {
     box.innerHTML = `<div class="note">${ordered.length} stops. Google Maps takes ${STOPS_PER_LEG} at a time, so start each part in order.</div>` +
       urls.map((u, i) => `<a class="btn${i ? " ghost" : ""}" target="_blank" rel="noopener" href="${u}">Part ${i + 1}: stops ${i * STOPS_PER_LEG + 1}–${Math.min((i + 1) * STOPS_PER_LEG, ordered.length)}</a>`).join("");
   }
-  $("tourBtn").classList.add("hidden");
 }
 $("tourBtn").onclick = () => {
   $("tourBtn").textContent = "Finding you…";

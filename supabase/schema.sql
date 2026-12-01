@@ -66,3 +66,9 @@ drop policy if exists "own breadcrumbs" on public.breadcrumbs;
 create policy "own breadcrumbs" on public.breadcrumbs
   for all to authenticated
   using (user_id = auth.uid()) with check (user_id = auth.uid());
+
+-- Newer projects don't always grant table access to signed-in users automatically.
+grant usage on schema public to authenticated;
+grant select, insert, update, delete
+  on public.sessions, public.tags, public.breadcrumbs
+  to authenticated;

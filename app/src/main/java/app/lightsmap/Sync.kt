@@ -34,13 +34,20 @@ object Sync {
         status.value = SyncStatus(lastSync = prefs(c).getLong("last_sync", 0))
     }
 
-    fun schedule(c: Context) {
+    /**
+     * Queue a sync. Background triggers append behind any sync already queued;
+     * [now] (the Sync now button) replaces it, so it runs immediately even if a retry is backing off.
+     */
+    fun schedule(c: Context, now: Boolean = false) {
         if (!Cloud.configured || Auth.user.value == null) return
+        if (now) status.value = status.value.copy(running = true, error = null)
         val req = OneTimeWorkRequestBuilder<SyncWorker>()
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
             .build()
-        WorkManager.getInstance(c).enqueueUniqueWork("sync", ExistingWorkPolicy.APPEND_OR_REPLACE, req)
+        WorkManager.getInstance(c).enqueueUniqueWork(
+            "sync", if (now) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.APPEND_OR_REPLACE, req,
+        )
     }
 
     private val upsert = mapOf("Prefer" to "resolution=merge-duplicates,return=minimal")

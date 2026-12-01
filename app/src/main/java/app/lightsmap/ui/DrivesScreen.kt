@@ -204,6 +204,7 @@ fun DriveDetailScreen(sessionId: Long, onBack: () -> Unit) {
     val tags = lib?.tagsIn(sessionId).orEmpty()
     var selected by remember { mutableStateOf<Tag?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
+    var moving by remember { mutableStateOf<Tag?>(null) }
     val running by AppState.sessionId.collectAsState()
     val cam = rememberCameraPositionState()
     val scope = rememberCoroutineScope()
@@ -225,7 +226,7 @@ fun DriveDetailScreen(sessionId: Long, onBack: () -> Unit) {
 
     LazyColumn(Modifier.fillMaxSize().background(Bg)) {
         item {
-            Box(Modifier.fillMaxWidth().height(380.dp)) {
+            Box(Modifier.fillMaxWidth().height(if (moving != null) 520.dp else 380.dp)) {
                 if (mapsConfigured) {
                     GoogleMap(
                         modifier = Modifier.fillMaxSize(),
@@ -241,13 +242,13 @@ fun DriveDetailScreen(sessionId: Long, onBack: () -> Unit) {
                                 jointType = JointType.ROUND, startCap = RoundCap(), endCap = RoundCap(),
                             )
                         }
-                        tags.forEach { t ->
+                        tags.filter { it.id != moving?.id }.forEach { t ->
                             key(t.id) {
                                 Marker(
                                     state = remember(t.lat, t.lng) { MarkerState(LatLng(t.lat, t.lng)) },
                                     icon = if (t.starred) icons.star else icons.dot,
                                     anchor = Offset(0.5f, 0.5f),
-                                    onClick = { selected = t; true },
+                                    onClick = { if (moving == null) selected = t; true },
                                 )
                             }
                         }
@@ -260,7 +261,23 @@ fun DriveDetailScreen(sessionId: Long, onBack: () -> Unit) {
                         .shadow(6.dp, CircleShape).clip(CircleShape).background(CardBg).clickable(onClick = onBack),
                     contentAlignment = Alignment.Center,
                 ) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
-                if (session != null && sessionId != running) {
+                moving?.let { t ->
+                    MoveCrosshair()
+                    MoveBar(
+                        onCancel = { moving = null },
+                        onSave = {
+                            val target = cam.position.target
+                            moving = null
+                            scope.launch {
+                                withContext(Dispatchers.IO) { Db.get(context).moveTag(t.id, target.latitude, target.longitude) }
+                                AppState.changed()
+                                Sync.schedule(context)
+                            }
+                        },
+                        modifier = Modifier.align(Alignment.BottomCenter),
+                    )
+                }
+                if (session != null && sessionId != running && moving == null) {
                     Box(
                         Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(12.dp).size(44.dp)
                             .shadow(6.dp, CircleShape).clip(CircleShape).background(CardBg)
@@ -310,7 +327,12 @@ fun DriveDetailScreen(sessionId: Long, onBack: () -> Unit) {
         }
     }
 
-    selected?.let { t -> TagSheet(t) { selected = null } }
+    selected?.let { t ->
+        TagSheet(t, onMove = if (mapsConfigured) ({
+            moving = t
+            scope.launch { runCatching { cam.animate(CameraUpdateFactory.newLatLngZoom(LatLng(t.lat, t.lng), 19f), 600) } }
+        }) else null) { selected = null }
+    }
 
     if (confirmDelete && session != null) {
         DeleteDriveDialog(session, tags.size) { deleted ->

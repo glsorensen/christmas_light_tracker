@@ -31,6 +31,13 @@ android {
         buildConfigField("String", "MAPS_API_KEY", "\"$mapsKey\"")
         buildConfigField("String", "SUPABASE_URL", "\"${secret("SUPABASE_URL")}\"")
         buildConfigField("String", "SUPABASE_ANON_KEY", "\"${secret("SUPABASE_ANON_KEY")}\"")
+        // Share page lives on GitHub Pages for this repo (set automatically in CI).
+        val repo = System.getenv("GITHUB_REPOSITORY") ?: ""
+        val shareBase = if ("/" in repo) {
+            val (owner, name) = repo.split("/", limit = 2)
+            "https://${owner.lowercase()}.github.io/$name/"
+        } else secret("SHARE_BASE_URL")
+        buildConfigField("String", "SHARE_BASE_URL", "\"$shareBase\"")
     }
 
     signingConfigs {

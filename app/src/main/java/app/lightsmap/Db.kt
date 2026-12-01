@@ -196,6 +196,9 @@ class Db private constructor(context: Context) :
 
     fun deleteTag(id: Long) = touch("tags", id, ContentValues().apply { put("deleted", 1) })
 
+    fun moveTag(id: Long, lat: Double, lng: Double) =
+        touch("tags", id, ContentValues().apply { put("lat", lat); put("lng", lng) })
+
     fun setStarred(id: Long, starred: Boolean) =
         touch("tags", id, ContentValues().apply { put("starred", if (starred) 1 else 0) })
 

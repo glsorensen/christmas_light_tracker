@@ -1,0 +1,51 @@
+name: Share page
+
+# Publishes web/ to GitHub Pages with the Supabase URL and publishable key filled in.
+# One-time: Settings → Pages → Build and deployment → Source: "GitHub Actions".
+
+on:
+  push:
+    branches: [main]
+    paths: ["web/**", ".github/workflows/pages.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fill in Supabase config
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          mkdir -p _site
+          cp -r web/. _site/
+          python3 - <<'EOF'
+          import os
+          p = "_site/index.html"
+          s = open(p).read()
+          s = s.replace("__SUPABASE_URL__", os.environ["SUPABASE_URL"].strip().rstrip("/"))
+          s = s.replace("__SUPABASE_KEY__", os.environ["SUPABASE_ANON_KEY"].strip())
+          open(p, "w").write(s)
+          EOF
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - id: deploy
+        uses: actions/deploy-pages@v4

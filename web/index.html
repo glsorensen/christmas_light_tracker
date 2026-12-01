@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0e0f12">
+<title>Christmas lights map</title>
+<meta name="robots" content="noindex">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+  :root { --orange:#fc4c02; --red:#ff3b3b; --gold:#ffc233; --bg:#0e0f12; --card:#1a1c21; --card2:#23262d; --muted:#9aa0a6; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; background:var(--bg); color:#fff;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  #map { position:fixed; inset:0; background:#16181d; }
+  .leaflet-container { background:#16181d; }
+  .top { position:fixed; top:0; left:0; right:0; z-index:1000; padding: max(12px, env(safe-area-inset-top)) 12px 0;
+    display:flex; gap:8px; flex-wrap:wrap; pointer-events:none; }
+  .top > * { pointer-events:auto; }
+  .title { background:rgba(26,28,33,.94); border-radius:999px; padding:10px 16px; font-weight:800; }
+  .chip { background:rgba(26,28,33,.94); color:#fff; border:1px solid #30343c; border-radius:999px;
+    padding:9px 14px; font-size:14px; font-weight:600; cursor:pointer; }
+  .chip.on { background:var(--orange); border-color:var(--orange); }
+  .panel { position:fixed; left:0; right:0; bottom:0; z-index:1000; background:var(--card);
+    border-radius:24px 24px 0 0; padding:18px 20px max(18px, env(safe-area-inset-bottom)); box-shadow:0 -8px 30px rgba(0,0,0,.5); }
+  .stats { display:flex; text-align:center; }
+  .stat { flex:1; }
+  .stat b { display:block; font-size:26px; }
+  .stat span { font-size:11px; letter-spacing:1px; color:var(--muted); text-transform:uppercase; }
+  .btn { display:block; width:100%; margin-top:14px; padding:15px; border:0; border-radius:16px; background:var(--orange);
+    color:#fff; font-size:17px; font-weight:800; text-align:center; text-decoration:none; cursor:pointer; }
+  .btn.ghost { background:transparent; border:1px solid #3a3f48; font-size:15px; font-weight:600; margin-top:8px; padding:12px; }
+  .note { color:var(--muted); font-size:13px; margin-top:8px; }
+  .leaflet-popup-content-wrapper, .leaflet-popup-tip { background:var(--card); color:#fff; }
+  .leaflet-popup-content { margin:14px 16px; font-size:15px; }
+  .pop b { font-size:17px; }
+  .pop a { display:inline-block; margin:10px 8px 0 0; padding:8px 12px; border-radius:10px; background:var(--card2);
+    color:#fff; text-decoration:none; font-weight:600; font-size:14px; }
+  .center { position:fixed; inset:0; display:flex; align-items:center; justify-content:center; text-align:center; padding:32px;
+    z-index:2000; background:var(--bg); }
+  .hidden { display:none !important; }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div class="top">
+  <div class="title">🎄 Christmas lights</div>
+  <div id="chips" style="display:contents"></div>
+</div>
+<div class="panel hidden" id="panel">
+  <div class="stats">
+    <div class="stat"><b id="nLights">0</b><span>Houses</span></div>
+    <div class="stat"><b id="nStars" style="color:var(--gold)">0</b><span>Must-see</span></div>
+  </div>
+  <button class="btn" id="tourBtn">⭐ Tour the must-sees</button>
+  <div id="legs"></div>
+  <div class="note">Tap any light for Street View or directions.</div>
+</div>
+<div class="center" id="msg">Loading lights…</div>
+
+<script>
+const SUPABASE_URL = "__SUPABASE_URL__";
+const SUPABASE_KEY = "__SUPABASE_KEY__";
+const STOPS_PER_LEG = 10;
+
+const $ = (id) => document.getElementById(id);
+const token = new URLSearchParams(location.search).get("s");
+const map = L.map("map", { zoomControl: false, attributionControl: true }).setView([39.5, -98.35], 4);
+L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", {
+  maxZoom: 20, subdomains: "abcd",
+  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/">CARTO</a>',
+}).addTo(map);
+const layer = L.layerGroup().addTo(map);
+
+let all = [], season = null, starsOnly = false;
+
+function fail(text) { $("msg").textContent = text; $("msg").classList.remove("hidden"); }
+
+async function load() {
+  if (!token) return fail("This link is missing its share code.");
+  try {
+    const r = await fetch(`${SUPABASE_URL}/rest/v1/rpc/shared_map`, {
+      method: "POST",
+      headers: { "apikey": SUPABASE_KEY, "Authorization": `Bearer ${SUPABASE_KEY}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ share_token: token }),
+    });
+    if (!r.ok) throw new Error(r.status);
+    all = await r.json();
+  } catch (e) { return fail("Couldn't load the map. Check your connection and try again."); }
+  if (!all.length) return fail("Nothing to show. This link may have been turned off.");
+  $("msg").classList.add("hidden");
+  $("panel").classList.remove("hidden");
+  const seasons = [...new Set(all.map(t => t.season))].sort((a, b) => b - a);
+  season = seasons[0];
+  renderChips(seasons);
+  render(true);
+}
+
+function renderChips(seasons) {
+  const box = $("chips"); box.innerHTML = "";
+  const add = (label, on, fn) => { const b = document.createElement("button"); b.className = "chip" + (on ? " on" : "");
+    b.textContent = label; b.onclick = fn; box.appendChild(b); };
+  if (seasons.length > 1) seasons.forEach(s => add(String(s), season === s, () => { season = s; renderChips(seasons); render(true); }));
+  add("⭐ only", starsOnly, () => { starsOnly = !starsOnly; renderChips(seasons); render(false); });
+}
+
+function shown() { return all.filter(t => (season == null || t.season === season) && (!starsOnly || t.starred)); }
+
+function render(fit) {
+  layer.clearLayers(); $("legs").innerHTML = "";
+  const pts = shown();
+  pts.forEach(t => {
+    const glow = L.circleMarker([t.lat, t.lng], { radius: t.starred ? 16 : 11, stroke: false,
+      fillColor: t.starred ? "#ffc233" : "#ff3b3b", fillOpacity: .22, interactive: false });
+    const dot = L.circleMarker([t.lat, t.lng], { radius: t.starred ? 9 : 6, color: "#fff", weight: 2,
+      fillColor: t.starred ? "#ffc233" : "#ff3b3b", fillOpacity: 1 });
+    const ll = `${t.lat},${t.lng}`;
+    dot.bindPopup(`<div class="pop"><b>${t.starred ? "⭐ Must-see" : "Lights"}</b><br>
+      <a target="_blank" rel="noopener" href="https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${ll}">Street View</a>
+      <a target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${ll}&travelmode=driving">Directions</a></div>`);
+    layer.addLayer(glow); layer.addLayer(dot);
+  });
+  const nStars = all.filter(t => (season == null || t.season === season) && t.starred).length;
+  $("nLights").textContent = all.filter(t => season == null || t.season === season).length;
+  $("nStars").textContent = nStars;
+  $("tourBtn").classList.toggle("hidden", nStars === 0);
+  if (fit && pts.length) map.fitBounds(L.latLngBounds(pts.map(t => [t.lat, t.lng])), { padding: [40, 40], paddingBottomRight: [40, 220], maxZoom: 17 });
+}
+
+// ---- tour: nearest neighbour + 2-opt, then Google Maps links in legs of 10 ----
+function dist(a, b) {
+  const R = 6371000, toR = Math.PI / 180;
+  const dLat = (b[0] - a[0]) * toR, dLng = (b[1] - a[1]) * toR;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a[0] * toR) * Math.cos(b[0] * toR) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+function plan(origin, pts) {
+  const left = pts.slice(), order = []; let cur = origin || left[0];
+  while (left.length) { let bi = 0; left.forEach((p, i) => { if (dist(cur, p) < dist(cur, left[bi])) bi = i; });
+    cur = left.splice(bi, 1)[0]; order.push(cur); }
+  const start = origin || order[0];
+  const len = (o) => o.reduce((s, p, i) => s + dist(i ? o[i - 1] : start, p), 0);
+  let best = order, bestLen = len(best), improved = order.length <= 150;
+  for (let round = 0; improved && round < 50; round++) {
+    improved = false;
+    for (let i = 0; i < best.length - 1; i++) for (let k = i + 1; k < best.length; k++) {
+      const c = best.slice(0, i).concat(best.slice(i, k + 1).reverse(), best.slice(k + 1));
+      const l = len(c); if (l < bestLen - 0.5) { best = c; bestLen = l; improved = true; }
+    }
+  }
+  return best;
+}
+function links(ordered) {
+  const legs = [];
+  for (let i = 0; i < ordered.length; i += STOPS_PER_LEG) legs.push(ordered.slice(i, i + STOPS_PER_LEG));
+  const s = (p) => `${p[0]},${p[1]}`;
+  return legs.map((leg, i) => {
+    let u = `https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=${s(leg[leg.length - 1])}`;
+    if (i > 0) u += `&origin=${s(legs[i - 1][legs[i - 1].length - 1])}`;
+    if (leg.length > 1) u += `&waypoints=${encodeURIComponent(leg.slice(0, -1).map(s).join("|"))}`;
+    return u;
+  });
+}
+function showTour(origin) {
+  const stars = all.filter(t => (season == null || t.season === season) && t.starred).map(t => [t.lat, t.lng]);
+  const ordered = plan(origin, stars);
+  const urls = links(ordered);
+  const line = (origin ? [origin] : []).concat(ordered);
+  L.polyline(line, { color: "#ffc233", weight: 3, dashArray: "8 8", opacity: .85 }).addTo(layer);
+  ordered.forEach((p, i) => L.marker(p, { icon: L.divIcon({ className: "", iconSize: [26, 26],
+    html: `<div style="width:26px;height:26px;border-radius:50%;background:#ffc233;border:2px solid #fff;color:#2a1c00;font-weight:800;font-size:13px;display:flex;align-items:center;justify-content:center">${i + 1}</div>` }) }).addTo(layer));
+  const box = $("legs"); box.innerHTML = "";
+  if (urls.length === 1) {
+    box.innerHTML = `<a class="btn" target="_blank" rel="noopener" href="${urls[0]}">Start in Google Maps (${ordered.length} stops)</a>`;
+  } else {
+    box.innerHTML = `<div class="note">${ordered.length} stops. Google Maps takes ${STOPS_PER_LEG} at a time, so start each part in order.</div>` +
+      urls.map((u, i) => `<a class="btn${i ? " ghost" : ""}" target="_blank" rel="noopener" href="${u}">Part ${i + 1}: stops ${i * STOPS_PER_LEG + 1}–${Math.min((i + 1) * STOPS_PER_LEG, ordered.length)}</a>`).join("");
+  }
+  $("tourBtn").classList.add("hidden");
+}
+$("tourBtn").onclick = () => {
+  $("tourBtn").textContent = "Finding you…";
+  if (!navigator.geolocation) return showTour(null);
+  navigator.geolocation.getCurrentPosition(
+    (p) => showTour([p.coords.latitude, p.coords.longitude]),
+    () => showTour(null),
+    { enableHighAccuracy: false, timeout: 8000, maximumAge: 600000 });
+};
+
+load();
+</script>
+</body>
+</html>

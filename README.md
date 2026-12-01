@@ -8,6 +8,9 @@ One-tap GPS tagging for Christmas light displays, with Strava-style drive tracki
 - **Strava-style recording.** Tap **Start drive** and your route draws live in orange. A bottom panel shows time, miles and lights. Tap the big red **TAG** button to tag, or hold it for ⭐. The camera follows the car until you pan away.
 - **Drives.** Each drive gets a card with its route shape and stats. Tap a card for a full map summary and a list of its tags.
 - **Tag details.** Tap any pin to star or unstar it, delete it, open Street View or get directions.
+- **Accurate pins.** Each tag is dead-reckoned to where the car was about 1.2 s before your tap (reaction time), using GPS speed and heading. Any pin can be nudged with **Move pin** (pan the map under a crosshair).
+- **Must-see tour.** **Plan a must-see tour** orders your ⭐ houses into a short loop from where you are, previews it with numbered stops (tap a stop to skip it), and opens it in Google Maps. Tours with more than 10 stops are split into parts.
+- **Share link.** The **You** tab can create a secret link to a read-only web map of your tagged houses, with no routes or times. The map has its own tour button. Stop sharing at any time to kill the link.
 - **Tag from anywhere.** The session notification, home-screen widget and quick-settings tile all still work.
 - **Offline-first.** Everything saves to the phone first. When you're online it syncs to Supabase in the background, and signing in on a new phone restores everything.
 - **Export.** GeoJSON (tags and routes) plus a CSV with Google Maps links.
@@ -37,7 +40,8 @@ If a secret is missing, the app still builds. It just shows a "not set up" notic
 2. Open **SQL Editor**, paste in [`supabase/schema.sql`](supabase/schema.sql) and click **Run**.
 3. Optional: under **Authentication → Sign In / Providers → Email**, turn off **Confirm email** so you can sign in right away.
 4. Save the project URL and anon key as secrets.
-5. Re-run the latest **Build APK** workflow (Actions tab → Build APK → Run workflow), install the new APK, then sign in on the **You** tab.
+5. Turn on the share page: **Settings → Pages → Build and deployment → Source: GitHub Actions**, then run **Actions → Share page → Run workflow** once.
+6. Re-run the latest **Build APK** workflow (Actions tab → Build APK → Run workflow), install the new APK, then sign in on the **You** tab.
 
 ## Install on your phone
 

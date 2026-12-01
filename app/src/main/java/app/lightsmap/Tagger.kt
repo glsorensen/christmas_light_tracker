@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.location.Location
 import android.os.Build
+import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -57,7 +58,9 @@ fun Location.toFix() = Fix(
     accuracy = if (hasAccuracy()) accuracy else null,
     speed = if (hasSpeed()) speed else null,
     heading = if (hasBearing()) bearing else null,
-    ts = System.currentTimeMillis(),
+    // When the fix was actually measured (not when we received it).
+    ts = System.currentTimeMillis() -
+        (SystemClock.elapsedRealtimeNanos() - elapsedRealtimeNanos).coerceAtLeast(0) / 1_000_000,
 )
 
 sealed interface TagResult {
@@ -77,20 +80,41 @@ object Tagger {
             LocationServices.getFusedLocationProviderClient(context)
                 .getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, null)
                 .await()
-        }?.toFix()?.copy(ts = now)
+        }?.toFix()
 
         if (fix == null) {
             buzz(context, longArrayOf(0, 80, 80, 80, 80, 80))
             return TagResult.NoLocation
         }
-        // Keep the tap time even when reusing a slightly older fix;
-        // the review step corrects position from the breadcrumb track.
-        val id = Db.get(context).addTag(AppState.sessionId.value, fix.copy(ts = now), starred, source)
+        // Move the fix to where the car was when you actually saw the house, then keep the tap time.
+        val placed = correctForLag(fix, now)
+        val id = Db.get(context).addTag(AppState.sessionId.value, placed.copy(ts = now), starred, source)
         AppState.lastTagId = id
         AppState.changed()
         Sync.schedule(context)
         buzz(context, if (starred) longArrayOf(0, 60, 80, 60) else longArrayOf(0, 60))
         return TagResult.Saved(id, starred, fix.accuracy)
+    }
+
+    /** Reaction time between passing a house and the tap registering. */
+    private const val LAG_MS = 1_200L
+
+    /**
+     * Dead-reckons the fix along its heading to (tap time − reaction lag).
+     * A fix taken before the tap is pushed forward; one taken after (or the lag itself) pulls it back.
+     * Only applied when moving with a known heading; clamped so a bad fix can't fling the pin.
+     */
+    fun correctForLag(fix: Fix, tapTs: Long): Fix {
+        val speed = fix.speed ?: return fix
+        val heading = fix.heading ?: return fix
+        if (speed < 1.5f) return fix
+        val dt = ((tapTs - LAG_MS - fix.ts) / 1000.0).coerceIn(-4.0, 6.0)
+        val d = (speed * dt).coerceIn(-60.0, 60.0)
+        val r = 6_371_000.0
+        val b = Math.toRadians(heading.toDouble())
+        val lat = fix.lat + Math.toDegrees(d * kotlin.math.cos(b) / r)
+        val lng = fix.lng + Math.toDegrees(d * kotlin.math.sin(b) / (r * kotlin.math.cos(Math.toRadians(fix.lat))))
+        return fix.copy(lat = lat, lng = lng)
     }
 
     fun undoLast(context: Context): Boolean {

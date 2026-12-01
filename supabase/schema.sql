@@ -72,3 +72,40 @@ grant usage on schema public to authenticated;
 grant select, insert, update, delete
   on public.sessions, public.tags, public.breadcrumbs
   to authenticated;
+
+-- ---------------------------------------------------------------------------
+-- Sharing: a secret link that shows your tagged houses (not your routes) on a
+-- read-only web map. Revoking deletes the token, which kills the link.
+-- ---------------------------------------------------------------------------
+create table if not exists public.shares (
+  token       text primary key default replace(gen_random_uuid()::text, '-', ''),
+  user_id     uuid not null unique default auth.uid() references auth.users(id) on delete cascade,
+  created_at  timestamptz not null default now()
+);
+
+alter table public.shares enable row level security;
+
+drop policy if exists "own share" on public.shares;
+create policy "own share" on public.shares
+  for all to authenticated
+  using (user_id = auth.uid()) with check (user_id = auth.uid());
+
+grant select, insert, delete on public.shares to authenticated;
+
+-- Called by the public share page with the token from the link.
+-- Returns only house positions, tier and season: no timestamps, no routes.
+create or replace function public.shared_map(share_token text)
+returns table (lat double precision, lng double precision, starred boolean, season int)
+language sql
+security definer
+set search_path = public
+stable
+as $$
+  select t.lat, t.lng, t.starred, t.season
+  from public.tags t
+  join public.shares s on s.user_id = t.user_id
+  where s.token = share_token and not t.deleted;
+$$;
+
+revoke all on function public.shared_map(text) from public;
+grant execute on function public.shared_map(text) to anon, authenticated;

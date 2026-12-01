@@ -42,6 +42,7 @@ import app.lightsmap.ui.LightsTheme
 import app.lightsmap.ui.MapScreen
 import app.lightsmap.ui.Muted
 import app.lightsmap.ui.Orange
+import app.lightsmap.ui.TourScreen
 import app.lightsmap.ui.YouScreen
 
 class MainActivity : ComponentActivity() {
@@ -94,11 +95,19 @@ class MainActivity : ComponentActivity() {
 private fun App(hasPermission: Boolean, onRequestPermission: () -> Unit) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var openDrive by rememberSaveable { mutableStateOf<Long?>(null) }
+    var touring by rememberSaveable { mutableStateOf(false) }
+    var tourSeason by rememberSaveable { mutableStateOf<Int?>(null) }
     val sessionId by AppState.sessionId.collectAsState()
     val recording = sessionId != null
 
-    LaunchedEffect(recording) { if (recording) { tab = 0; openDrive = null } }
+    LaunchedEffect(recording) { if (recording) { tab = 0; openDrive = null; touring = false } }
     BackHandler(enabled = openDrive != null) { openDrive = null }
+    BackHandler(enabled = touring) { touring = false }
+
+    if (touring) {
+        TourScreen(tourSeason, onBack = { touring = false })
+        return
+    }
 
     val drive = openDrive
     if (drive != null) {
@@ -141,6 +150,7 @@ private fun App(hasPermission: Boolean, onRequestPermission: () -> Unit) {
                     hasPermission = hasPermission,
                     onRequestPermission = onRequestPermission,
                     onFinished = { openDrive = it },
+                    onTour = { tourSeason = it; touring = true },
                 )
                 1 -> DrivesScreen(padding.calculateBottomPadding()) { openDrive = it }
                 else -> YouScreen(padding.calculateBottomPadding())

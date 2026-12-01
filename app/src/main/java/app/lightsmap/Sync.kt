@@ -115,6 +115,14 @@ object Sync {
                 db.markCrumbsSynced(batch.map { it.rowId })
             }
 
+            // Deleted drives last: their tags (deleted or detached) are already uploaded above.
+            db.deletedSessions().chunked(50).forEach { batch ->
+                val ids = batch.joinToString(",") { it.second }
+                Cloud.call("DELETE", "/rest/v1/sessions?id=in.($ids)", null, Auth.token(c) ?: return@forEach,
+                    mapOf("Prefer" to "return=minimal"))
+                batch.forEach { db.purgeSession(it.first) }
+            }
+
             val now = System.currentTimeMillis()
             prefs(c).edit().putLong("last_sync", now).apply()
             status.value = SyncStatus(running = false, lastSync = now)

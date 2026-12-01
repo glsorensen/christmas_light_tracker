@@ -1,8 +1,18 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+
+// Keys come from GitHub Actions secrets (or local.properties for local builds).
+val localProps = Properties().apply {
+    val f = rootProject.file("local.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+fun secret(name: String): String =
+    System.getenv(name)?.takeIf { it.isNotBlank() } ?: localProps.getProperty(name, "")
 
 android {
     namespace = "app.lightsmap"
@@ -14,7 +24,13 @@ android {
         targetSdk = 35
         // CI sets BUILD_NUMBER so each build installs as an update.
         versionCode = (System.getenv("BUILD_NUMBER") ?: "1").toInt()
-        versionName = "0.1.${System.getenv("BUILD_NUMBER") ?: "0"}"
+        versionName = "0.2.${System.getenv("BUILD_NUMBER") ?: "0"}"
+
+        val mapsKey = secret("MAPS_API_KEY")
+        manifestPlaceholders["MAPS_API_KEY"] = mapsKey
+        buildConfigField("String", "MAPS_API_KEY", "\"$mapsKey\"")
+        buildConfigField("String", "SUPABASE_URL", "\"${secret("SUPABASE_URL")}\"")
+        buildConfigField("String", "SUPABASE_ANON_KEY", "\"${secret("SUPABASE_ANON_KEY")}\"")
     }
 
     signingConfigs {
@@ -43,6 +59,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 
@@ -57,4 +74,8 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("com.google.android.gms:play-services-location:21.3.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.9.0")
+    implementation("androidx.compose.material:material-icons-core")
+    implementation("com.google.android.gms:play-services-maps:19.0.0")
+    implementation("com.google.maps.android:maps-compose:6.2.1")
+    implementation("androidx.work:work-runtime-ktx:2.10.0")
 }

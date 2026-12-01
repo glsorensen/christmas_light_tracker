@@ -1,7 +1,9 @@
 package app.lightsmap.ui
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,7 +23,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.collectAsState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -43,7 +53,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.lightsmap.AppState
+import app.lightsmap.Db
 import app.lightsmap.Geo
+import app.lightsmap.Sync
 import app.lightsmap.R
 import app.lightsmap.Session
 import app.lightsmap.Tag
@@ -60,7 +73,9 @@ import com.google.maps.android.compose.Marker
 import com.google.maps.android.compose.MarkerState
 import com.google.maps.android.compose.Polyline
 import com.google.maps.android.compose.rememberCameraPositionState
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -71,6 +86,8 @@ private val timeFmt = SimpleDateFormat("h:mm a", Locale.US)
 @Composable
 fun DrivesScreen(bottomInset: Dp, onOpen: (Long) -> Unit) {
     val lib = rememberLibrary()
+    val running by AppState.sessionId.collectAsState()
+    var toDelete by remember { mutableStateOf<Session?>(null) }
     LazyColumn(
         Modifier.fillMaxSize().statusBarsPadding(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = bottomInset + 16.dp),
@@ -90,16 +107,77 @@ fun DrivesScreen(bottomInset: Dp, onOpen: (Long) -> Unit) {
         }
         if (lib != null) {
             items(lib.sessions, key = { it.id }) { s ->
-                DriveCard(s, lib.tracks[s.id].orEmpty(), lib.distances[s.id] ?: 0.0, lib.tagsIn(s.id)) { onOpen(s.id) }
+                DriveCard(
+                    s, lib.tracks[s.id].orEmpty(), lib.distances[s.id] ?: 0.0, lib.tagsIn(s.id),
+                    onClick = { onOpen(s.id) },
+                    onLongClick = { if (s.id != running) toDelete = s },
+                )
+            }
+        }
+        item {
+            if (lib != null && lib.sessions.isNotEmpty()) {
+                Text("Long-press a drive to delete it", color = Muted, fontSize = 12.sp,
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
             }
         }
     }
+
+    toDelete?.let { s ->
+        DeleteDriveDialog(s, lib?.tagsIn(s.id)?.size ?: 0, onDone = { toDelete = null })
+    }
 }
 
+/** Confirm, then delete the drive (and optionally its tags). Syncs the delete to the cloud. */
 @Composable
-private fun DriveCard(s: Session, track: List<LatLng>, metres: Double, tags: List<Tag>, onClick: () -> Unit) {
+fun DeleteDriveDialog(session: Session, tagCount: Int, onDone: (deleted: Boolean) -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var withTags by remember { mutableStateOf(true) }
+    AlertDialog(
+        onDismissRequest = { onDone(false) },
+        title = { Text("Delete this drive?") },
+        text = {
+            Column {
+                Text("${dayFmt.format(Date(session.startedAt))} at ${timeFmt.format(Date(session.startedAt))}. " +
+                    "Its route will be removed from the map. This can't be undone.")
+                if (tagCount > 0) {
+                    Spacer(Modifier.height(12.dp))
+                    Row(
+                        Modifier.fillMaxWidth().clickable { withTags = !withTags },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(withTags, { withTags = it }, colors = CheckboxDefaults.colors(checkedColor = TagRed))
+                        Text("Also delete its $tagCount tag${if (tagCount == 1) "" else "s"}")
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    scope.launch {
+                        withContext(Dispatchers.IO) { Db.get(context).deleteSession(session.id, withTags) }
+                        AppState.changed()
+                        Sync.schedule(context)
+                        onDone(true)
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = TagRed),
+            ) { Text("Delete") }
+        },
+        dismissButton = { TextButton(onClick = { onDone(false) }) { Text("Cancel") } },
+    )
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun DriveCard(
+    s: Session, track: List<LatLng>, metres: Double, tags: List<Tag>,
+    onClick: () -> Unit, onLongClick: () -> Unit,
+) {
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(CardBg).clickable(onClick = onClick).padding(16.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(CardBg)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick).padding(16.dp),
     ) {
         Text(dayFmt.format(Date(s.startedAt)), fontSize = 18.sp, fontWeight = FontWeight.Bold)
         Text(
@@ -125,6 +203,8 @@ fun DriveDetailScreen(sessionId: Long, onBack: () -> Unit) {
     val track = lib?.tracks?.get(sessionId).orEmpty()
     val tags = lib?.tagsIn(sessionId).orEmpty()
     var selected by remember { mutableStateOf<Tag?>(null) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    val running by AppState.sessionId.collectAsState()
     val cam = rememberCameraPositionState()
     val scope = rememberCoroutineScope()
     var loaded by remember { mutableStateOf(false) }
@@ -180,6 +260,14 @@ fun DriveDetailScreen(sessionId: Long, onBack: () -> Unit) {
                         .shadow(6.dp, CircleShape).clip(CircleShape).background(CardBg).clickable(onClick = onBack),
                     contentAlignment = Alignment.Center,
                 ) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+                if (session != null && sessionId != running) {
+                    Box(
+                        Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(12.dp).size(44.dp)
+                            .shadow(6.dp, CircleShape).clip(CircleShape).background(CardBg)
+                            .clickable { confirmDelete = true },
+                        contentAlignment = Alignment.Center,
+                    ) { Icon(Icons.Filled.Delete, "Delete drive", tint = TagRed) }
+                }
             }
         }
         if (session != null) {
@@ -223,4 +311,11 @@ fun DriveDetailScreen(sessionId: Long, onBack: () -> Unit) {
     }
 
     selected?.let { t -> TagSheet(t) { selected = null } }
+
+    if (confirmDelete && session != null) {
+        DeleteDriveDialog(session, tags.size) { deleted ->
+            confirmDelete = false
+            if (deleted) onBack()
+        }
+    }
 }

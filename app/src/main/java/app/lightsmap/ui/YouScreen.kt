@@ -124,7 +124,7 @@ private fun CloudCard() {
                 Text(line, color = if (status.error != null) TagRed else Muted, fontSize = 14.sp)
                 Spacer(Modifier.height(12.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Button(onClick = { Sync.schedule(context) }, enabled = !status.running) { Text("Sync now") }
+                    Button(onClick = { Sync.schedule(context, now = true) }, enabled = !status.running) { Text("Sync now") }
                     TextButton(onClick = { Auth.signOut(context) }) { Text("Sign out", color = Muted) }
                 }
             }

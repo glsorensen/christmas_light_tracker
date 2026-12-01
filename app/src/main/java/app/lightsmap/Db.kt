@@ -55,7 +55,7 @@ data class PendingCrumb(
  * `dirty` / `synced` flags track what still needs uploading.
  */
 class Db private constructor(context: Context) :
-    SQLiteOpenHelper(context, "lightsmap.db", null, 2) {
+    SQLiteOpenHelper(context, "lightsmap.db", null, 3) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -86,10 +86,17 @@ class Db private constructor(context: Context) :
                 deleted INTEGER NOT NULL DEFAULT 0)"""
         )
         migrateTo2(db)
+        migrateTo3(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) migrateTo2(db)
+        if (oldVersion < 3) migrateTo3(db)
+    }
+
+    /** v3: deleted drives stay as tombstones until the delete reaches the server. */
+    private fun migrateTo3(db: SQLiteDatabase) {
+        db.execSQL("ALTER TABLE sessions ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0")
     }
 
     /** v2: sync bookkeeping. Existing rows are marked dirty so they upload on first sign-in. */
@@ -151,6 +158,42 @@ class Db private constructor(context: Context) :
             put("updated_at", System.currentTimeMillis())
         })
 
+    /**
+     * Deletes a drive: its route goes immediately; the session row stays as a tombstone
+     * until [Sync] has deleted it on the server. Tags are either deleted too or kept unattached.
+     */
+    fun deleteSession(id: Long, deleteTags: Boolean) {
+        val db = writableDatabase
+        val now = System.currentTimeMillis()
+        db.beginTransaction()
+        try {
+            db.delete("breadcrumbs", "session_id = ?", arrayOf(id.toString()))
+            if (deleteTags) {
+                db.execSQL("UPDATE tags SET deleted = 1, dirty = 1, updated_at = ? WHERE session_id = ? AND deleted = 0",
+                    arrayOf<Any>(now, id))
+            } else {
+                db.execSQL("UPDATE tags SET session_id = NULL, dirty = 1, updated_at = ? WHERE session_id = ?",
+                    arrayOf<Any>(now, id))
+            }
+            db.execSQL("UPDATE sessions SET deleted = 1, dirty = 1, updated_at = ? WHERE id = ?", arrayOf<Any>(now, id))
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    fun deletedSessions(): List<Pair<Long, String>> {
+        val out = mutableListOf<Pair<Long, String>>()
+        readableDatabase.rawQuery("SELECT id, uuid FROM sessions WHERE deleted = 1", null).use { c ->
+            while (c.moveToNext()) out += c.getLong(0) to c.getString(1)
+        }
+        return out
+    }
+
+    fun purgeSession(id: Long) {
+        writableDatabase.delete("sessions", "id = ? AND deleted = 1", arrayOf(id.toString()))
+    }
+
     fun deleteTag(id: Long) = touch("tags", id, ContentValues().apply { put("deleted", 1) })
 
     fun setStarred(id: Long, starred: Boolean) =
@@ -205,7 +248,7 @@ class Db private constructor(context: Context) :
     fun sessions(): List<Session> {
         val out = mutableListOf<Session>()
         readableDatabase.rawQuery(
-            "SELECT id, uuid, season, started_at, ended_at FROM sessions ORDER BY started_at DESC", null
+            "SELECT id, uuid, season, started_at, ended_at FROM sessions WHERE deleted = 0 ORDER BY started_at DESC", null
         ).use { c -> while (c.moveToNext()) out += c.toSession() }
         return out
     }
@@ -215,7 +258,7 @@ class Db private constructor(context: Context) :
     fun dirtySessions(): List<Pair<Session, Long>> {
         val out = mutableListOf<Pair<Session, Long>>()
         readableDatabase.rawQuery(
-            "SELECT id, uuid, season, started_at, ended_at, updated_at FROM sessions WHERE dirty = 1", null
+            "SELECT id, uuid, season, started_at, ended_at, updated_at FROM sessions WHERE dirty = 1 AND deleted = 0", null
         ).use { c -> while (c.moveToNext()) out += c.toSession() to c.getLong(5) }
         return out
     }

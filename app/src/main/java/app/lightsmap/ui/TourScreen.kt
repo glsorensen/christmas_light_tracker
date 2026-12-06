@@ -2,6 +2,17 @@ package app.lightsmap.ui
 
 import android.content.Intent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
+import app.lightsmap.ActiveTour
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -71,7 +82,8 @@ import kotlinx.coroutines.withContext
 @Composable
 fun TourScreen(season: Int?, onBack: () -> Unit) {
     val context = LocalContext.current
-    val density = LocalDensity.current.density
+    val densityObj = LocalDensity.current
+    val density = densityObj.density
     val lib = rememberLibrary()
     val cam = rememberCameraPositionState()
     val style = remember { MapStyleOptions.loadRawResourceStyle(context, R.raw.map_style) }
@@ -98,8 +110,29 @@ fun TourScreen(season: Int?, onBack: () -> Unit) {
     }
 
     val looping = loop && origin != null
-    val links = remember(ordered, looping) { Tour.mapsLinks(ordered, if (looping) origin else null) }
+    val legs = remember(ordered, looping) { Tour.legs(ordered, if (looping) origin else null) }
     val metres = remember(ordered, looping) { Tour.length(origin, ordered, looping) }
+    val active by ActiveTour.state.collectAsState()
+    // Pick up where you left off if this is the tour that's running.
+    var part by remember(legs) {
+        val a = active
+        mutableIntStateOf(
+            if (a != null && a.legs.map { it.uri } == legs.map { it.uri })
+                (if (a.arrived) a.index + 1 else a.index).coerceAtMost(legs.lastIndex).coerceAtLeast(0)
+            else 0
+        )
+    }
+    var panelHeight by remember { mutableStateOf(220.dp) }
+    val partRange = (part * Tour.STOPS_PER_LEG) until ((part + 1) * Tour.STOPS_PER_LEG)
+
+    // When you pick a part, frame its stops.
+    LaunchedEffect(part, loaded, legs.size) {
+        if (!loaded || legs.size < 2) return@LaunchedEffect
+        val pts = ordered.filterIndexed { i, _ -> i in partRange }.map { LatLng(it.lat, it.lng) }
+        if (pts.size < 2) return@LaunchedEffect
+        val b = LatLngBounds.builder().apply { pts.forEach { include(it) } }.build()
+        runCatching { cam.animate(CameraUpdateFactory.newLatLngBounds(b, (60 * density).toInt()), 500) }
+    }
 
     Box(Modifier.fillMaxSize().background(Bg)) {
         if (mapsConfigured) {
@@ -108,7 +141,7 @@ fun TourScreen(season: Int?, onBack: () -> Unit) {
                 cameraPositionState = cam,
                 properties = MapProperties(mapStyleOptions = style),
                 uiSettings = MapUiSettings(zoomControlsEnabled = false, mapToolbarEnabled = false),
-                contentPadding = PaddingValues(top = 70.dp, bottom = 260.dp),
+                contentPadding = PaddingValues(top = 70.dp, bottom = panelHeight),
                 onMapLoaded = { loaded = true },
             ) {
                 val icons = remember { TagIcons(density) }
@@ -117,17 +150,19 @@ fun TourScreen(season: Int?, onBack: () -> Unit) {
                     (if (looping) listOfNotNull(origin) else emptyList())
                 if (path.size > 1) {
                     Polyline(
-                        points = path, color = Gold.copy(alpha = 0.8f), width = 3f * density,
+                        points = path, color = Gold.copy(alpha = 0.7f), width = 3f * density,
                         pattern = listOf(Dash(14f * density), Gap(8f * density)),
                     )
                 }
                 ordered.forEachIndexed { i, t ->
                     key(t.id) {
+                        val inPart = legs.size < 2 || i in partRange
                         Marker(
                             state = remember(t.lat, t.lng) { MarkerState(LatLng(t.lat, t.lng)) },
                             icon = numbers.getOrPut(i + 1) { numberIcon(density, i + 1) },
                             anchor = Offset(0.5f, 0.5f),
-                            zIndex = 3f,
+                            alpha = if (inPart) 1f else 0.35f,
+                            zIndex = if (inPart) 4f else 3f,
                             onClick = { skipped = skipped + t.id; true },
                         )
                     }
@@ -163,62 +198,70 @@ fun TourScreen(season: Int?, onBack: () -> Unit) {
             )
         }
 
+        // Compact panel: never more than ~40% of the screen, so the map stays visible.
         Column(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                .background(CardBg, RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                .onSizeChanged { panelHeight = with(densityObj) { it.height.toDp() } }
+                .background(CardBg, RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
                 .navigationBarsPadding()
-                .padding(20.dp),
+                .heightIn(max = 340.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 18.dp, vertical = 14.dp),
         ) {
-            Row(Modifier.fillMaxWidth()) {
-                Stat("${ordered.size}", "Stops", Modifier.weight(1f), color = Gold)
-                Stat(Geo.miles(metres), "Miles (approx)", Modifier.weight(1f))
-                Stat("${skipped.size}", "Skipped", Modifier.weight(1f))
-            }
-            Spacer(Modifier.height(6.dp))
-            Text("Tap a numbered pin to skip it; tap a grey one to add it back.", color = Muted, fontSize = 13.sp)
-            Spacer(Modifier.height(8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("End back where I started", Modifier.weight(1f))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("${ordered.size} stops", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Gold)
+                Text("  ·  ~${Geo.miles(metres)} mi" + if (skipped.isNotEmpty()) "  ·  ${skipped.size} skipped" else "",
+                    color = Muted, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                Text("Loop", color = Muted, fontSize = 13.sp)
+                Spacer(Modifier.width(6.dp))
                 Switch(
                     checked = looping, onCheckedChange = { loop = it }, enabled = origin != null,
                     colors = SwitchDefaults.colors(checkedTrackColor = Orange),
                 )
             }
-            Spacer(Modifier.height(10.dp))
             if (ordered.isEmpty()) {
+                Spacer(Modifier.height(6.dp))
                 Text("No must-sees selected. Hold the TAG button while driving to mark one.", color = Muted)
-            } else if (links.size == 1) {
-                Button(
-                    onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, links[0])) },
-                    modifier = Modifier.fillMaxWidth().height(56.dp),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Orange),
-                ) { Text("Start in Google Maps", fontSize = 18.sp, fontWeight = FontWeight.Bold) }
             } else {
-                Text(
-                    "Google Maps takes up to ${Tour.STOPS_PER_LEG} stops at a time, so this tour is in ${links.size} parts. " +
-                        "Start part 2 when you finish part 1.",
-                    color = Muted, fontSize = 13.sp,
-                )
-                Spacer(Modifier.height(8.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    links.forEachIndexed { i, uri ->
-                        val from = i * Tour.STOPS_PER_LEG + 1
-                        val to = minOf((i + 1) * Tour.STOPS_PER_LEG, ordered.size)
-                        val label = if (from > ordered.size) "Part ${i + 1}: back to start" else "Part ${i + 1}: stops $from–$to"
-                        val open = { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
-                        if (i == 0) {
-                            Button(
-                                onClick = open, modifier = Modifier.fillMaxWidth(),
-                                colors = ButtonDefaults.buttonColors(containerColor = Orange),
-                            ) { Text(label, fontWeight = FontWeight.Bold) }
-                        } else {
-                            OutlinedButton(onClick = open, modifier = Modifier.fillMaxWidth()) { Text(label) }
+                if (legs.size > 1) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        legs.forEachIndexed { i, leg ->
+                            val done = active?.let { a -> a.legs.map { it.uri } == legs.map { it.uri } && (i < a.index || (i == a.index && a.arrived)) } == true
+                            FilterChip(
+                                selected = part == i,
+                                onClick = { part = i },
+                                label = { Text((if (done) "✓ " else "") + "Part ${i + 1} · " + leg.label.removePrefix("Stops ")) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    containerColor = CardBg2, selectedContainerColor = Orange, selectedLabelColor = Color.White,
+                                ),
+                            )
                         }
                     }
                 }
+                Spacer(Modifier.height(10.dp))
+                Button(
+                    onClick = { ActiveTour.start(context, legs, part) },
+                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Orange),
+                ) {
+                    Text(
+                        if (legs.size > 1) "Start part ${part + 1} of ${legs.size} in Google Maps" else "Start in Google Maps",
+                        fontSize = 16.sp, fontWeight = FontWeight.Bold,
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    if (legs.size > 1) "Google Maps takes 10 stops at a time. When you reach the end of a part, " +
+                        "you'll get a notification to start the next one. Tap a pin to skip it."
+                    else "Tap a pin to skip it; tap a grey one to add it back.",
+                    color = Muted, fontSize = 12.sp,
+                )
             }
         }
     }
 }
-

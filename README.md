@@ -31,7 +31,7 @@ If a secret is missing, the app still builds. It just shows a "not set up" notic
 1. Go to https://console.cloud.google.com, create a project, and set up billing. The Maps SDK for Android has unlimited free mobile map loads, but Google still requires a billing account.
 2. Under **APIs & Services → Library**, enable **Maps SDK for Android**.
 3. Under **APIs & Services → Credentials → Create credentials → API key**, restrict the key:
-   - **Application restrictions:** Android apps → package `app.lightsmap`, SHA-1 `C5:4F:2F:60:CA:54:6A:05:3F:FB:1A:0E:3F:BF:D7:46:29:C8:03:3B`
+   - **Application restrictions:** Android apps → package `app.lightsmap`, SHA-1 `6D:2F:CB:60:8C:82:23:82:D8:25:5B:05:E5:FB:42:6B:4D:46:BA:FE` (the private signing key)
    - **API restrictions:** Maps SDK for Android only
 4. Save it as the `MAPS_API_KEY` secret.
 
@@ -63,6 +63,6 @@ Requires JDK 17 and the Android SDK (API 35).
 
 ## Notes
 
-- `app/debug.keystore` is a throwaway debug key. It's committed so every CI build installs over the last one, and the Maps key restriction above uses its SHA-1. Use a real key for any Play Store release.
+- APKs are signed with a private key kept only in GitHub secrets (`SIGNING_KEYSTORE_B64`, `SIGNING_STORE_PASSWORD`, `SIGNING_KEY_ALIAS`, `SIGNING_KEY_PASSWORD`), so every build installs over the last and nobody else can sign an app that passes the Maps key restriction. Keep a backup of the keystore: without it, you can't ship updates that install over existing copies.
 - The Supabase anon key is safe to ship in the app. Row-level security limits each account to its own rows.
 - Sharing a map with family is a later step. Every row already has a `user_id`, so it only needs a groups table and wider policies.

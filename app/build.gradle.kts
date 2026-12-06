@@ -40,20 +40,24 @@ android {
         buildConfigField("String", "SHARE_BASE_URL", "\"$shareBase\"")
     }
 
+    // CI signs every build with a private key kept in GitHub secrets (never in the repo), so builds
+    // install over each other and the Maps key's SHA-1 restriction can't be reused by anyone else.
+    // Local builds without the key fall back to your machine's own debug key.
+    val keystorePath = System.getenv("SIGNING_KEYSTORE_PATH")?.takeIf { it.isNotBlank() && file(it).exists() }
     signingConfigs {
-        // Committed debug key so every CI build has the same signature
-        // and installs over the previous one. Not for Play Store use.
-        getByName("debug") {
-            storeFile = file("debug.keystore")
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
+        if (keystorePath != null) {
+            create("private") {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("SIGNING_STORE_PASSWORD")
+                keyAlias = System.getenv("SIGNING_KEY_ALIAS")
+                keyPassword = System.getenv("SIGNING_KEY_PASSWORD")
+            }
         }
     }
 
     buildTypes {
         debug {
-            signingConfig = signingConfigs.getByName("debug")
+            if (keystorePath != null) signingConfig = signingConfigs.getByName("private")
         }
     }
 

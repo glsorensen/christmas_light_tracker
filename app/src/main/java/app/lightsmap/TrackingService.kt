@@ -52,6 +52,7 @@ class TrackingService : Service() {
                 // Skip poor fixes so the drawn route stays clean.
                 if ((fix.accuracy ?: 0f) > 40f) continue
                 AppState.liveTrack.value = AppState.liveTrack.value + LatLng(fix.lat, fix.lng)
+                ActiveTour.onFix(this@TrackingService, fix)
                 scope.launch { Db.get(this@TrackingService).addCrumb(sessionId, fix) }
             }
         }
@@ -116,6 +117,7 @@ class TrackingService : Service() {
         AppState.lastFix = null
         AppState.changed()
         Sync.schedule(this)
+        ActiveTour.clear(this)
         if (tracking) fused.removeLocationUpdates(callback)
         tracking = false
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)

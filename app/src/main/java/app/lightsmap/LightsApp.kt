@@ -7,5 +7,6 @@ class LightsApp : Application() {
         super.onCreate()
         Auth.load(this)
         Sync.load(this)
+        ActiveTour.load(this)
     }
 }

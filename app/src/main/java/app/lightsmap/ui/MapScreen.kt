@@ -221,6 +221,7 @@ fun MapScreen(
         if (moving == null) Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
             SnackbarHost(snackbar, Modifier.padding(horizontal = 8.dp))
             if (recording) {
+                TourBanner()
                 Row(Modifier.fillMaxWidth().padding(end = 16.dp, bottom = 12.dp), horizontalArrangement = Arrangement.End) {
                     RoundIconButton(Icons.Filled.LocationOn, active = follow) { follow = true }
                 }
@@ -466,4 +467,34 @@ internal suspend fun lastKnown(context: Context, hasPermission: Boolean): LatLng
         LocationServices.getFusedLocationProviderClient(context).lastLocation.await()
             ?.let { LatLng(it.latitude, it.longitude) }
     }.getOrNull()
+}
+
+/** While a multi-part must-see tour is running: where you are, and a one-tap "next part". */
+@Composable
+private fun TourBanner() {
+    val context = LocalContext.current
+    val tour by app.lightsmap.ActiveTour.state.collectAsState()
+    val t = tour ?: return
+    val next = t.index + 1
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)
+            .background(CardBg.copy(alpha = 0.95f), RoundedCornerShape(16.dp))
+            .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            "⭐ Tour · part ${t.index + 1} of ${t.legs.size}" + if (t.arrived) " done" else "",
+            Modifier.weight(1f), fontWeight = FontWeight.SemiBold, fontSize = 14.sp,
+        )
+        if (next < t.legs.size) {
+            TextButton(onClick = { app.lightsmap.ActiveTour.next(context, next) }) {
+                Text("Start part ${next + 1}", color = Orange, fontWeight = FontWeight.Bold)
+            }
+        } else {
+            TextButton(onClick = { app.lightsmap.ActiveTour.start(context, t.legs, t.index) }) {
+                Text("Reopen", color = Orange, fontWeight = FontWeight.Bold)
+            }
+        }
+        TextButton(onClick = { app.lightsmap.ActiveTour.clear(context) }) { Text("End", color = Muted) }
+    }
 }

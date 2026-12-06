@@ -78,6 +78,21 @@ object Tour {
         }
     }
 
+    /** The tour split into Google Maps-sized parts, with where each part ends (for arrival detection). */
+    fun legs(ordered: List<Tag>, loopBackTo: LatLng?): List<ActiveTour.Leg> {
+        val uris = mapsLinks(ordered, loopBackTo)
+        val stops = ordered.map { LatLng(it.lat, it.lng) } + listOfNotNull(loopBackTo)
+        return stops.chunked(STOPS_PER_LEG).mapIndexed { i, leg ->
+            val from = i * STOPS_PER_LEG + 1
+            val to = minOf((i + 1) * STOPS_PER_LEG, ordered.size)
+            ActiveTour.Leg(
+                uri = uris[i].toString(),
+                endLat = leg.last().latitude, endLng = leg.last().longitude,
+                label = if (from > ordered.size) "Back to start" else "Stops $from–$to",
+            )
+        }
+    }
+
     private fun ll(p: LatLng) = "${p.latitude},${p.longitude}"
     private fun d(a: LatLng, b: LatLng) = Geo.distance(a.latitude, a.longitude, b.latitude, b.longitude)
 }
